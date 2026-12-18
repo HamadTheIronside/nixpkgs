@@ -27,6 +27,8 @@ let
     ;
 
   cfg = config.services.pocket-id;
+  cachePath = cfg.settings.CACHE_PATH;
+  customCache = cachePath != "/var/cache/pocket-id" && lib.hasPrefix "/" cachePath;
 
   format = pkgs.formats.keyValue { };
   settingsFile = format.generate "pocket-id-env-vars" cfg.settings;
@@ -200,11 +202,58 @@ in
           "KEYS_STORAGE"
           "LDAP_ATTRIBUTE_ADMIN_GROUP"
         ]
-      );
+      )
+      ++ (concatMap
+        (
+          # Added 2026-12-18
+          setting:
+          optional (cfg.settings ? "${setting}") ''
+            `services.pocket-id.settings.${setting}` was removed in Pocket ID v3.
+            See the [v3 upgrade guide](https://pocket-id.org/docs/setup/upgrade-to-v3).
+          ''
+        )
+        [
+          "ACCENT_COLOR"
+          "ACTORS_HOST"
+          "ACTORS_PORT"
+          "DISABLE_ANIMATIONS"
+          "EMAIL_ONE_TIME_ACCESS_AS_ADMIN_ENABLED"
+          "EXPERIMENTAL_FRANCIS_CA"
+          "EXPERIMENTAL_FRANCIS_HOST"
+          "EXPERIMENTAL_FRANCIS_HOST_JWT_FILE"
+          "EXPERIMENTAL_FRANCIS_HOST_PSK"
+        ]
+      )
+      ++ (concatMap
+        (
+          setting:
+          optional (cfg.settings ? "${setting}") ''
+            Keep `services.pocket-id.settings.${setting}` for the first Pocket ID v3 start to migrate the preference, then remove it.
+          ''
+        )
+        [
+          "EMAIL_API_KEY_EXPIRATION_ENABLED"
+          "EMAIL_LOGIN_NOTIFICATION_ENABLED"
+          "EMAIL_LOGIN_NOTIFICATION_MODE"
+        ]
+      )
+      ++ optional (cfg.settings ? AUTO_CREATE_OIDC_CLIENT_SECRET) ''
+        Rename `services.pocket-id.settings.AUTO_CREATE_OIDC_CLIENT_SECRET` to `AUTO_CREATE_CLIENT_SECRET` for Pocket ID v3.
+      ''
+      ++ optional (cfg.settings ? EMAIL_VERIFICATION_ENABLED) ''
+        Replace `services.pocket-id.settings.EMAIL_VERIFICATION_ENABLED` with `EMAIL_VERIFICATION` set to `disabled`, `optional` or `required` for Pocket ID v3.
+      ''
+      ++ optional (cfg.settings ? EMAIL_ONE_TIME_ACCESS_AS_UNAUTHENTICATED_ENABLED) ''
+        Remove `services.pocket-id.settings.EMAIL_ONE_TIME_ACCESS_AS_UNAUTHENTICATED_ENABLED` for Pocket ID v3.
+        If it was true, set `EMAIL_LOGIN_CODES=enabled`.
+      '';
+
+    services.pocket-id.settings.CACHE_PATH = lib.mkDefault "/var/cache/pocket-id";
 
     systemd.tmpfiles.rules = [
       "d ${cfg.dataDir} 0755 ${cfg.user} ${cfg.group}"
-    ];
+    ]
+    ++ optional customCache "d ${cachePath} :0750 :${cfg.user} :${cfg.group}";
 
     systemd.services = {
       pocket-id = {
@@ -224,6 +273,7 @@ in
 
         serviceConfig = {
           Type = "simple";
+          CacheDirectory = mkIf (cachePath == "/var/cache/pocket-id") "pocket-id";
           User = cfg.user;
           Group = cfg.group;
           WorkingDirectory = cfg.dataDir;
@@ -258,7 +308,7 @@ in
           ProtectKernelTunables = true;
           ProtectProc = "invisible";
           ProtectSystem = "strict";
-          ReadWritePaths = [ cfg.dataDir ];
+          ReadWritePaths = [ cfg.dataDir ] ++ optional customCache cachePath;
           RemoveIPC = true;
           RestrictAddressFamilies = [
             "AF_UNIX"
