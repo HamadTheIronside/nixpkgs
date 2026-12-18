@@ -272,7 +272,8 @@ in
         '';
 
         serviceConfig = {
-          Type = "simple";
+          Type = "notify";
+          TimeoutStartSec = "15min";
           CacheDirectory = mkIf (cachePath == "/var/cache/pocket-id") "pocket-id";
           User = cfg.user;
           Group = cfg.group;
